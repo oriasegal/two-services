@@ -4,13 +4,20 @@ services:
     expose:
       - "8001"
 
+  ai-service:
+    build: ./ai-service
+    expose:
+      - "8002"
+
   service-a:
     build: ./service-a
     ports:
       - "8000:8000"
     environment:
       SERVICE_B_URL: "http://service-b:8001/data"
+      AI_SERVICE_URL: "http://ai-service:8002/analyze"
       REQUEST_TIMEOUT_SEC: "2"
       MAX_RETRIES: "2"
     depends_on:
       - service-b
+      - ai-service

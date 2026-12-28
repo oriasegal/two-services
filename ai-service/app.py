@@ -1,0 +1,58 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import uuid
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok", "service": "ai-service", "mode": "mock"})
+        else:
+            self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        if self.path == "/analyze":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+
+            try:
+                req_data = json.loads(raw_body)
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+
+            trace_id = self.headers.get("X-Trace-Id") or req_data.get("trace_id") or str(uuid.uuid4())
+            text = str(req_data.get("text", "")).strip()
+
+            # חוזה JSON קשיח (Mock)
+            payload = {
+                "trace_id": trace_id,
+                "source": "mock",
+                "summary": f"ניתוח מקוצר עבור: {text[:80]}" if text else "לא סופק טקסט לניתוח",
+                "key_points": [
+                    "הבקשה עברה דרך ה-gateway עם trace_id",
+                    "התשובה עומדת בחוזה JSON מובנה",
+                    "מוכן להחלפה ב-Claude API בהמשך",
+                ],
+                "confidence": 0.85,
+            }
+
+            self._send_json(200, payload, trace_id=trace_id)
+        else:
+            self._send_json(404, {"error": "not_found"})
+
+    def _send_json(self, status: int, payload: dict, trace_id: str | None = None):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if trace_id:
+            self.send_header("X-Trace-Id", trace_id)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        print(f"[ai-service] {format % args}")
+
+
+HTTPServer(("0.0.0.0", 8002), Handler).serve_forever()
