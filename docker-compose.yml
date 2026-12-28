@@ -1,0 +1,16 @@
+services:
+  service-b:
+    build: ./service-b
+    expose:
+      - "8001"
+
+  service-a:
+    build: ./service-a
+    ports:
+      - "8000:8000"
+    environment:
+      SERVICE_B_URL: "http://service-b:8001/data"
+      REQUEST_TIMEOUT_SEC: "2"
+      MAX_RETRIES: "2"
+    depends_on:
+      - service-b
