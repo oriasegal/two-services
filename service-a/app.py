@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import URLError, HTTPError
 from urllib.request import Request, urlopen
 import json
+import math
 import os
 import time
 import uuid
@@ -10,6 +11,10 @@ SERVICE_B_URL = os.getenv("SERVICE_B_URL", "http://service-b:8001/data")
 AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://ai-service:8002/analyze")
 TIMEOUT_SEC = float(os.getenv("REQUEST_TIMEOUT_SEC", "2"))
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "2"))
+MIN_DIFFICULTY, MAX_DIFFICULTY = 1, 5
+PUBLIC_AI_FIELDS = (
+    "trace_id", "source", "question", "hint", "difficulty", "summary", "key_points", "confidence",
+)
 
 
 def fetch_json_with_retry(url: str, trace_id: str, method: str = "GET", body_obj: dict | None = None):
@@ -41,6 +46,16 @@ def fetch_json_with_retry(url: str, trace_id: str, method: str = "GET", body_obj
 def validate_ai_contract(data: object) -> tuple[bool, str | None]:
     if not isinstance(data, dict):
         return False, "ai_response_not_object"
+    for field in ("question", "hint"):
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            return False, f"missing_or_invalid_{field}"
+    # type() rather than isinstance(): bool is a subclass of int
+    answer = data.get("answer")
+    if type(answer) not in (int, float) or (type(answer) is float and not math.isfinite(answer)):
+        return False, "missing_or_invalid_answer"
+    difficulty = data.get("difficulty")
+    if type(difficulty) is not int or not (MIN_DIFFICULTY <= difficulty <= MAX_DIFFICULTY):
+        return False, "missing_or_invalid_difficulty"
     if not isinstance(data.get("summary"), str) or not data["summary"].strip():
         return False, "missing_or_invalid_summary"
     if not isinstance(data.get("key_points"), list):
@@ -49,6 +64,11 @@ def validate_ai_contract(data: object) -> tuple[bool, str | None]:
     if not isinstance(confidence, (int, float)) or not (0 <= confidence <= 1):
         return False, "missing_or_invalid_confidence"
     return True, None
+
+
+def public_ai_view(data: dict) -> dict:
+    """Allowlist, so answer (or any unexpected field) never reaches the client."""
+    return {key: data[key] for key in PUBLIC_AI_FIELDS if key in data}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,8 +80,11 @@ class Handler(BaseHTTPRequestHandler):
             downstream, b_err, b_attempts = fetch_json_with_retry(SERVICE_B_URL, trace_id, method="GET")
             ai_req_body = {
                 "trace_id": trace_id,
-                "text": "בדיקת שילוב נתונים מ-service-b וחוזה AI מובנה",
             }
+            if isinstance(downstream, dict):
+                for key in ("topic", "difficulty"):
+                    if key in downstream:
+                        ai_req_body[key] = downstream[key]
             ai_data, ai_err, ai_attempts = fetch_json_with_retry(
                 AI_SERVICE_URL, trace_id, method="POST", body_obj=ai_req_body
             )
@@ -82,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                     "error": b_err,
                     "attempts": b_attempts,
                 },
-                "ai": ai_data if ai_valid else {
+                "ai": public_ai_view(ai_data) if ai_valid else {
                     "fallback": True,
                     "service": "ai-service",
                     "source": "fallback",
