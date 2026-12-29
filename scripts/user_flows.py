@@ -17,11 +17,10 @@ import unittest
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 import demo_client
 from demo_client import section
+from student_journey import solve, submit
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUEST_ERRORS = (OSError, http.client.HTTPException, ValueError)
@@ -121,6 +120,41 @@ class UserFlows(unittest.TestCase):
         print(f"[slowest of {SEQUENTIAL_REQUESTS}: {slowest * 1000:.0f} ms] ", end="")
         self.assertLess(slowest, HEALTHY_BUDGET_SEC)
 
+    def test_3_submitted_answers_are_graded(self):
+        """Student submits an answer and gets correctness and feedback, with no answer leaked"""
+        question = get()[0]["ai"].get("question")
+        solution = solve(question)
+        self.assertIsNotNone(solution, f"cannot solve {question!r}")
+        for answer, expected in ((solution, True), (solution + 1, False), (-solution - 1, False)):
+            trace_id = f"flow-{uuid.uuid4().hex[:8]}"
+            status, header_trace, body = submit(question, answer, trace_id)
+            self.assertEqual((status, header_trace, body.get("trace_id")), (200, trace_id, trace_id))
+            self.assert_healthy(body)
+            self.assertIs(section(body, "result").get("correct"), expected)
+            self.assert_text(body["result"], "feedback")
+            self.assertEqual(set(body["result"]), {"correct", "feedback"}, "unexpected public fields")
+
+    def test_4_invalid_submissions_are_rejected(self):
+        """Invalid submissions get a clear error, not a grade"""
+        for question, answer, expected in (
+            ("3x + 5 = 20", "5", (400, "missing_or_invalid_answer")),
+            ("3x + 5 = 20", True, (400, "missing_or_invalid_answer")),
+            ("", 5, (400, "missing_or_invalid_question")),
+            ("x^2 = 4", 2, (422, "unsupported_question")),
+            ("3x + 5 = 20" + " " * 5000, 5, (413, "body_too_large")),
+        ):
+            with self.subTest(question=question[:20], answer=answer):
+                status, _, body = submit(question, answer, "flow-invalid")
+                self.assertEqual((status, body.get("error")), expected)
+                self.assertNotIn("result", body)
+
+    def assert_ai_outage(self, body: dict) -> None:
+        self.assert_student(body)
+        status, _, submitted = submit("3x + 5 = 20", 5, "flow-outage")
+        self.assertEqual((status, submitted.get("degraded")), (200, True))
+        self.assertIsNone(section(submitted, "result").get("correct"), "an outage must not look like a grade")
+        self.assert_text(submitted["result"], "feedback")
+
     def check_outage(self, service: str, failed_part: str, check_working_part) -> None:
         if not run_outages:
             self.skipTest("stops containers; run with --outage")
@@ -134,11 +168,11 @@ class UserFlows(unittest.TestCase):
             self.assertLess(elapsed, DEGRADED_BUDGET_SEC)
         self.assertTrue(wait_for_recovery(), f"still degraded after {service} restarted")
 
-    def test_3_ai_service_down(self):
-        """ai-service down: clear fallback, student info still shown, then recovery"""
-        self.check_outage("ai-service", "ai", self.assert_student)
+    def test_5_ai_service_down(self):
+        """ai-service down: student info still shown, answers not graded, then recovery"""
+        self.check_outage("ai-service", "ai", self.assert_ai_outage)
 
-    def test_4_service_b_down(self):
+    def test_6_service_b_down(self):
         """service-b down: clear fallback, question still shown, then recovery"""
         self.check_outage("service-b", "downstream", self.assert_question)
 
@@ -156,18 +190,6 @@ class FlowResult(unittest.TextTestResult):
         return test.shortDescription()
 
 
-def submit_status() -> str:
-    """The gateway has no submission endpoint; confirm that it rejects a POST."""
-    try:
-        with urlopen(Request(demo_client.URL, data=b"", method="POST"), timeout=5) as response:
-            return f"HTTP {response.status}"
-    except HTTPError as exc:
-        with exc:
-            return f"HTTP {exc.code}"
-    except REQUEST_ERRORS as exc:
-        return f"no response: {exc}"
-
-
 def print_summary(result: FlowResult) -> None:
     skipped = {test._testMethodName for test, _ in result.skipped}
     print("\nWhat a client can do today")
@@ -176,7 +198,7 @@ def print_summary(result: FlowResult) -> None:
         print(f"  [{mark}] {getattr(UserFlows, name).__doc__}")
 
     print("\nWhat a client cannot do yet (from the current code, not tested unless noted)")
-    print(f"  - Submit an answer or get it graded: not implemented (POST /combined: {submit_status()})")
+    print("  - Build up a history: submitted answers are graded but not saved")
     print("  - Choose a student, topic or difficulty: service-b returns one fixed profile")
     if len(questions_seen) == 1:
         print(f"  - Get a new question: {SEQUENTIAL_REQUESTS} requests all returned the same one")

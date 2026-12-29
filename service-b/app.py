@@ -18,6 +18,7 @@ STUDENT_DATA = {
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/data":
+            self.log_step("profile_served", topic=STUDENT_DATA["topic"]["id"], difficulty=STUDENT_DATA["difficulty"])
             body = json.dumps(STUDENT_DATA, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -27,6 +28,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
+
+    def log_step(self, step: str, **fields):
+        pairs = "".join(f" {k}={v if isinstance(v, str) else json.dumps(v)}" for k, v in fields.items())
+        self.log_message("%s", f"step={step}{pairs}")
 
     def log_message(self, format, *args):
         # headers is unset if the request could not be parsed
