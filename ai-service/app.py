@@ -3,6 +3,18 @@ import json
 import uuid
 
 
+def build_mock_question() -> dict:
+    """One linear equation, a*x + b = c, with c derived from the known answer."""
+    a, b, x = 3, 5, 5
+    c = a * x + b
+    return {
+        "question": f"פתרו את המשוואה: {a}x + {b} = {c}",
+        "hint": f"חסרו {b} משני האגפים, ואז חלקו ב-{a}",
+        "answer": x,
+        "difficulty": 2,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
@@ -22,17 +34,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             trace_id = self.headers.get("X-Trace-Id") or req_data.get("trace_id") or str(uuid.uuid4())
-            text = str(req_data.get("text", "")).strip()
 
             # חוזה JSON קשיח (Mock)
             payload = {
                 "trace_id": trace_id,
                 "source": "mock",
-                "summary": f"ניתוח מקוצר עבור: {text[:80]}" if text else "לא סופק טקסט לניתוח",
+                **build_mock_question(),
+                # summary, key_points, confidence: required by service-a's contract validation
+                "summary": "שאלת תרגול במשוואות ליניאריות",
                 "key_points": [
-                    "הבקשה עברה דרך ה-gateway עם trace_id",
-                    "התשובה עומדת בחוזה JSON מובנה",
-                    "מוכן להחלפה ב-Claude API בהמשך",
+                    "בידוד הנעלם",
+                    "ביצוע אותה פעולה בשני האגפים",
                 ],
                 "confidence": 0.85,
             }
