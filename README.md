@@ -20,6 +20,11 @@ All student data and questions are currently **mock data**. No AI provider is co
                                           |   topic, difficulty
                                           |<- question, hint, ----
                                               answer, difficulty
+
+                 POST /submit                           POST /grade
+   Client  ------------------------>  service-a  ------------------------>  ai-service
+           <------------------------             <------------------------
+             correct, feedback                     correct, feedback
 ```
 
 1. The client calls `GET /combined`. `service-a` uses the incoming `X-Trace-Id` header or generates a UUID.
@@ -71,7 +76,7 @@ Set in `docker-compose.yml`:
 - **Answer check:** `ai-service` substitutes the generated answer into the equation before returning it. If it does not solve the equation, no question is returned and the gateway falls back.
 - **Deterministic grading:** submitted answers are graded by exact substitution, without AI. The correct answer is never returned or logged.
 - **Answer stripping:** AI fields are returned through an allowlist, so `answer` and any unexpected fields are dropped.
-- **Trace ID:** `X-Trace-Id` is sent to both internal services and returned in the response header and body.
+- **Trace ID:** `X-Trace-Id` is sent to both internal services and returned in the response header and body. Each service also logs its steps with the trace ID, so one search shows a whole request (see [Logs](#logs)).
 - **Timeout and retries:** failed calls and invalid JSON are retried, with waits of 0.2 s and then 0.4 s. Responses that fail schema validation are not retried.
 - **Fallback:** if a service fails or the AI response is invalid, `/combined` still returns HTTP 200 with `"degraded": true` and a fallback object for the affected part. Clients should check `degraded`, not only the status code.
 
@@ -79,7 +84,8 @@ Set in `docker-compose.yml`:
 
 - The answer check and grading support only linear equations of the form `ax + b = c` with integer terms.
 - The client sends the question text back when submitting, so it could submit a different equation. Use server-side question IDs before recording scores.
-- Submitted answers are not saved, and the student's history does not change.
+- Attempts and scores are not saved, and the student's history does not change.
+- When `ai-service` is stopped, `/combined` and `/submit` take about 12 seconds to return their fallback (measured in Docker), despite the 2-second timeout per attempt. Stopping `service-b` delays `/combined` by about the same.
 - Answer stripping applies to the new question only. `correct_answer` for past attempts remains visible in `downstream.history`.
 - There is no authentication.
 
@@ -175,6 +181,14 @@ The response (`feedback` is in Hebrew):
 | 400    | Invalid JSON, question or answer                                               |
 | 413    | Body larger than 4096 bytes                                                    |
 | 422    | The equation format is not supported                                           |
+
+### Run the checks
+
+```bash
+python scripts/check_grading.py         # offline, no Docker needed
+python scripts/user_flows.py            # needs the running stack
+python scripts/user_flows.py --outage   # also stops and restarts containers
+```
 
 ### Test the fallback
 
