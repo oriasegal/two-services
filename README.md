@@ -149,7 +149,21 @@ docker compose logs -f
 docker compose logs --tail 50 service-b
 ```
 
-Request logs from `service-a` and `ai-service` may appear late or not at all, because Python buffers their output inside the containers. `service-b` logs appear immediately.
+Every request log line includes the trace ID, or `-` if there is none. To follow one request through all three services:
+
+```bash
+docker compose logs --no-log-prefix | grep demo-123
+```
+
+In PowerShell, use `Select-String "demo-123"` instead of `grep demo-123`. Add `-t` to `docker compose logs` for timestamps.
+
+```
+[service-b] trace_id=demo-123 "GET /data HTTP/1.1" 200 -
+[ai-service] trace_id=demo-123 "POST /analyze HTTP/1.1" 200 -
+[service-a] trace_id=demo-123 "GET /combined HTTP/1.1" 200 -
+```
+
+Lines from different services may not appear in time order; use `-t` to compare times. Failed calls to an unavailable service are not logged individually.
 
 ## Status
 
@@ -165,5 +179,4 @@ Request logs from `service-a` and `ai-service` may appear late or not at all, be
 2. Add a deterministic check that `answer` solves `question`.
 3. Add attempt grading, so students can submit answers without seeing the solution.
 4. Add automated tests for validation and fallback.
-5. Fix log buffering and include trace IDs in log lines.
-6. Connect a real AI provider through environment variables, keeping the same contract.
+5. Connect a real AI provider through environment variables, keeping the same contract.

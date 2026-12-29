@@ -33,7 +33,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "invalid_json"})
                 return
 
-            trace_id = self.headers.get("X-Trace-Id") or req_data.get("trace_id") or str(uuid.uuid4())
+            trace_id = self.trace_id = self.headers.get("X-Trace-Id") or req_data.get("trace_id") or str(uuid.uuid4())
 
             # חוזה JSON קשיח (Mock)
             payload = {
@@ -64,7 +64,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, format, *args):
-        print(f"[ai-service] {format % args}")
+        # headers is unset if the request could not be parsed
+        headers = getattr(self, "headers", None)
+        trace_id = getattr(self, "trace_id", None) or (headers and headers.get("X-Trace-Id")) or "-"
+        line = f"[ai-service] trace_id={trace_id} {format % args}"
+        # The ID is client input: escape it so it cannot forge extra log lines
+        print(line.encode("unicode_escape").decode("ascii"))
 
 
 HTTPServer(("0.0.0.0", 8002), Handler).serve_forever()

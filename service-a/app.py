@@ -74,7 +74,7 @@ def public_ai_view(data: dict) -> dict:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/combined":
-            trace_id = self.headers.get("X-Trace-Id") or str(uuid.uuid4())
+            trace_id = self.trace_id = self.headers.get("X-Trace-Id") or str(uuid.uuid4())
             started = time.perf_counter()
 
             downstream, b_err, b_attempts = fetch_json_with_retry(SERVICE_B_URL, trace_id, method="GET")
@@ -129,7 +129,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def log_message(self, format, *args):
-        print(f"[service-a] {format % args}")
+        # headers is unset if the request could not be parsed
+        headers = getattr(self, "headers", None)
+        trace_id = getattr(self, "trace_id", None) or (headers and headers.get("X-Trace-Id")) or "-"
+        line = f"[service-a] trace_id={trace_id} {format % args}"
+        # The ID is client input: escape it so it cannot forge extra log lines
+        print(line.encode("unicode_escape").decode("ascii"))
 
 
 HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()

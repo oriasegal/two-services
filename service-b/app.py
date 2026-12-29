@@ -28,4 +28,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
+    def log_message(self, format, *args):
+        # headers is unset if the request could not be parsed
+        headers = getattr(self, "headers", None)
+        trace_id = (headers and headers.get("X-Trace-Id")) or "-"
+        line = f"[service-b] trace_id={trace_id} {format % args}"
+        # The ID is client input: escape it so it cannot forge extra log lines
+        print(line.encode("unicode_escape").decode("ascii"))
+
 HTTPServer(("0.0.0.0", 8001), Handler).serve_forever()
